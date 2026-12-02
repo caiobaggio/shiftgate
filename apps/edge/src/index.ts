@@ -23,39 +23,71 @@ export default {
   async fetch(request: Request, env: EdgeEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const host = (request.headers.get("host") ?? "").split(":")[0].toLowerCase();
-    if (!host || !env.SHIFTGATE_API_BASE) return text("controle indisponível", 503);
+    if (!host || !env.SHIFTGATE_API_BASE) return withCors(request, text("controle indisponível", 503));
 
     if (url.pathname === "/__shiftgate/status") {
       const requestId = url.searchParams.get("request_id") ?? "";
       const status = await callApi(env, `/internal/gate/status?host=${encodeURIComponent(host)}&request_id=${encodeURIComponent(requestId)}`);
       if (!status) {
-        return Response.json(
+        return withCors(request, Response.json(
           { decision: "wait", retry_after_sec: 5, message: "Ligando a instância." },
           { status: 503, headers: { "retry-after": "5", "cache-control": "no-store" } },
-        );
+        ));
       }
-      return Response.json(status, { headers: retry(status) });
+      return withCors(request, Response.json(status, { headers: retry(status) }));
     }
+
+    // Um preflight CORS é admitido como o pedido que ele anuncia, para que
+    // "OPTIONS /sessions" acorde a instância como "POST /sessions" acordaria.
+    const preflight = isPreflight(request);
+    const method = preflight ? request.headers.get("access-control-request-method")!.toUpperCase() : request.method;
 
     const requestId = crypto.randomUUID();
     const admit = await callApi(env, "/internal/gate/admit", {
       method: "POST",
-      body: JSON.stringify({ host, method: request.method, path: url.pathname, request_id: requestId }),
+      body: JSON.stringify({ host, method, path: url.pathname, request_id: requestId }),
     });
-    if (!admit) return html(renderRetry("Ligando a instância. A página abre o aplicativo sozinha."), 503);
 
-    if (admit.decision === "proxy" && admit.origin) {
+    if (admit?.decision === "proxy" && admit.origin) {
       const response = await proxyToOrigin(request, admit.origin, host);
       ctx.waitUntil(finish(env, host, request, requestId, response.status));
       return response;
     }
+
+    // A origem não vai responder. O preflight recebe 204 com CORS aqui mesmo,
+    // e o pedido real recebe a página do gate, também com CORS, para que o
+    // navegador entregue o 503/403 ao aplicativo em vez de um erro de rede.
+    if (preflight) return withCors(request, new Response(null, { status: 204, headers: { "cache-control": "no-store" } }));
+    if (!admit) return withCors(request, html(renderRetry("Ligando a instância. A página abre o aplicativo sozinha."), 503, 5));
     if (admit.decision === "wait") {
-      return html(renderWait(admit.message || "Ligando a instância.", admit.deadline_at, requestId), 503, admit.retry_after_sec);
+      return withCors(request, html(renderWait(admit.message || "Ligando a instância.", admit.deadline_at, requestId), 503, admit.retry_after_sec));
     }
-    if (admit.decision === "failed") return html(renderFailed(admit.message || "Não foi possível ligar.", admit.event_id), 503);
-    return html(renderClosed(admit.message || "Fora do expediente."), 403);
+    if (admit.decision === "failed") return withCors(request, html(renderFailed(admit.message || "Não foi possível ligar.", admit.event_id), 503));
+    return withCors(request, html(renderClosed(admit.message || "Fora do expediente."), 403));
   },
 };
+
+function isPreflight(request: Request): boolean {
+  return request.method === "OPTIONS" && !!request.headers.get("origin") && !!request.headers.get("access-control-request-method");
+}
+
+// Só para respostas geradas pelo gate. Respostas da origem passam intactas.
+// Essas páginas não carregam dados do aplicativo, então refletir a origem é seguro.
+function withCors(request: Request, response: Response): Response {
+  const origin = request.headers.get("origin");
+  if (!origin) return response;
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-credentials", "true");
+  headers.set("access-control-expose-headers", "retry-after");
+  headers.append("vary", "Origin");
+  if (request.method === "OPTIONS") {
+    headers.set("access-control-allow-methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
+    headers.set("access-control-allow-headers", request.headers.get("access-control-request-headers") || "content-type, authorization");
+    headers.set("access-control-max-age", "60");
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 async function callApi(env: EdgeEnv, path: string, init?: RequestInit): Promise<AdmitResponse | null> {
   try {

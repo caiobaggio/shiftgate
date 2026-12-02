@@ -6,7 +6,6 @@ compatibility_date = "2026-10-19"
 # SHIFTGATE_API_BASE é o hostname do plano de controle, não a lista de aplicações.
 routes = [
   { pattern = "api.mundomoveis.tech/*", zone_name = "mundomoveis.tech" },
-  { pattern = "backend.mundomoveis.tech/*", zone_name = "mundomoveis.tech" },
   { pattern = "capas.mundomoveis.tech/*", zone_name = "mundomoveis.tech" },
   { pattern = "commercebridge-staging.mundomoveis.tech/*", zone_name = "mundomoveis.tech" },
   { pattern = "dashboard.mundomoveis.tech/*", zone_name = "mundomoveis.tech" },
