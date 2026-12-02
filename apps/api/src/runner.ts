@@ -7,6 +7,9 @@ import type { TickResult } from "./domain/types.ts";
 import { iso, parseIso } from "./util.ts";
 
 let ticking = false;
+let lastPruneAt = 0;
+const PRUNE_EVERY_MS = 60 * 60_000;
+const EDGE_REPORTS_KEEP_MS = 24 * 60 * 60_000;
 
 export async function runTick(deps: Deps): Promise<void> {
   if (ticking) return;
@@ -22,8 +25,12 @@ export async function runTick(deps: Deps): Promise<void> {
         console.error("tick", row.id, error);
       }
     }
-    const cutoff = iso(new Date(deps.clock.now().getTime() - 7 * 24 * 60 * 60_000));
-    deps.db.run("DELETE FROM edge_reports WHERE at < ?", cutoff);
+    const nowMs = deps.clock.now().getTime();
+    if (nowMs - lastPruneAt >= PRUNE_EVERY_MS) {
+      lastPruneAt = nowMs;
+      const cutoff = iso(new Date(nowMs - EDGE_REPORTS_KEEP_MS));
+      deps.db.run("DELETE FROM edge_reports WHERE at < ?", cutoff);
+    }
   } finally {
     ticking = false;
   }

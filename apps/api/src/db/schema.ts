@@ -137,6 +137,7 @@ CREATE TABLE edge_reports (
 );
 
 CREATE INDEX edge_reports_instance_at ON edge_reports(instance_id, at);
+CREATE INDEX edge_reports_at ON edge_reports(at);
 
 CREATE TABLE holidays (
   calendar_id TEXT NOT NULL,

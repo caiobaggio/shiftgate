@@ -54,5 +54,7 @@ export function openDatabase(path: string): DB {
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
   const ready = db.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'instances'");
   if (!ready) db.exec(SCHEMA);
+  // Bancos criados antes deste índice: sem ele a limpeza de edge_reports varre a tabela toda e trava o processo.
+  db.exec("CREATE INDEX IF NOT EXISTS edge_reports_at ON edge_reports(at)");
   return db;
 }
