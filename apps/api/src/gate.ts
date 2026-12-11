@@ -35,7 +35,7 @@ export async function admit(deps: Deps, input: { host: string; method: string; p
   const power = described?.power ?? null;
   let ok = false;
   if (power === "running") {
-    ok = await probeHost(deps, host, power, bundle.row.origin_host, 1500);
+    ok = await probeHost(deps, host, power, bundle.row.origin_host, 3000);
     deps.db.run(
       "UPDATE hostnames SET last_health_ok = ?, last_health_at = ? WHERE id = ?",
       ok ? 1 : 0,
