@@ -34,6 +34,10 @@ function deadline(from: Date, timeoutSec: number): string {
   return new Date(from.getTime() + timeoutSec * 1000).toISOString();
 }
 
+function latest(a: Date | null, b: Date): Date {
+  return a && a.getTime() > b.getTime() ? a : b;
+}
+
 export function decideAdmit(input: AdmitInput): AdmitResult {
   const snapshot = input.snapshot;
   const base = {
@@ -133,12 +137,24 @@ export function decideAdmit(input: AdmitInput): AdmitResult {
     up &&
     !input.healthFresh
   ) {
+    // O prazo conta do último health bom (ou da entrada na fase), não de agora:
+    // contado de agora, cada poll empurrava o prazo e a página Ligando girava para sempre.
+    const since = latest(snapshot.healthyAt, snapshot.phaseChangedAt);
+    const limit = deadline(since, snapshot.startTimeoutSec);
+    if (now.getTime() >= Date.parse(limit)) {
+      return {
+        ...base,
+        decision: "failed",
+        code: "health_timeout",
+        message: "A instância está no ar, mas o serviço não responde. Avise o responsável.",
+      };
+    }
     return {
       ...base,
       decision: "wait",
       waitKind: "health",
       retryAfterSec: retryAfter,
-      deadlineAt: deadline(now, snapshot.startTimeoutSec),
+      deadlineAt: limit,
       message: "A instância já está no ar. Esperando o serviço responder.",
     };
   }
