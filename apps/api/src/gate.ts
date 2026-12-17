@@ -4,7 +4,7 @@ import { decideAdmit } from "./domain/admit.ts";
 import { applyUserTraffic } from "./domain/reconcile.ts";
 import { idleIgnored, wakePathAllowed } from "./domain/paths.ts";
 import { HEALTH_FRESH_MS } from "./domain/types.ts";
-import { findHost, jsonList, loadBundle, patchInstance, recordEvent, releaseLock, toSnapshot, tryLock } from "./model.ts";
+import { findHost, jsonList, loadBundle, patchInstance, recordEvent, recordHealth, releaseLock, toSnapshot, tryLock } from "./model.ts";
 import { probeHost } from "./fleet.ts";
 import { tickInstance } from "./runner.ts";
 import { asBool, iso, parseIso, ulid } from "./util.ts";
@@ -26,6 +26,9 @@ export async function admit(deps: Deps, input: { host: string; method: string; p
     return { decision: "closed", phase: null, instance_slug: null, message: "Este endereço não está no cadastro.", code: "not_found", event_id: eventId };
   }
 
+  // Retrato do health antes do tick: a sonda do tick pode falhar uma vez e não
+  // pode tirar deste pedido um health bom dos últimos HEALTH_FRESH_MS.
+  const before = { ok: asBool(located.host.last_health_ok), at: parseIso(located.host.last_health_at) };
   if (["waking", "starting", "on", "schedule_hold", "draining"].includes(located.bundle.row.phase)) {
     await tickInstance(deps, located.bundle.row.id, "wake");
   }
@@ -36,19 +39,13 @@ export async function admit(deps: Deps, input: { host: string; method: string; p
   let ok = false;
   if (power === "running") {
     ok = await probeHost(deps, host, power, bundle.row.origin_host, 3000);
-    deps.db.run(
-      "UPDATE hostnames SET last_health_ok = ?, last_health_at = ? WHERE id = ?",
-      ok ? 1 : 0,
-      iso(now, bundle.row.timezone),
-      host.id,
-    );
+    recordHealth(deps.db, host, ok, now, bundle.row.timezone);
   }
   const freshBundle = loadBundle(deps.db, bundle.row.id) ?? bundle;
   const snapshot = toSnapshot(freshBundle, now);
   const rules = jsonList(host.wake_paths_json);
   const ignore = jsonList(host.idle_ignore_paths_json);
-  const healthAt = parseIso(ok ? iso(now, bundle.row.timezone) : host.last_health_at);
-  const healthFresh = ok || (asBool(host.last_health_ok) && healthAt !== null && now.getTime() - healthAt.getTime() < HEALTH_FRESH_MS);
+  const healthFresh = ok || (before.ok && before.at !== null && now.getTime() - before.at.getTime() < HEALTH_FRESH_MS);
   const decision = decideAdmit({
     snapshot,
     method: input.method,

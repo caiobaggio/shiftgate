@@ -149,6 +149,25 @@ export function findHost(db: DB, hostname: string): { host: HostRow; bundle: Bun
   return { host, bundle };
 }
 
+// Grava o resultado de uma sonda de health. Um acerto sempre grava. Uma falha
+// só derruba last_health_ok quando o último acerto já saiu da janela de
+// HEALTH_FRESH_MS: um /health lento uma vez não apaga um health bom recente,
+// e falhas seguidas derrubam o host assim que essa janela acaba.
+export function recordHealth(db: DB, host: Pick<HostRow, "id">, ok: boolean, now: Date, zone: string): void {
+  if (ok) {
+    db.run("UPDATE hostnames SET last_health_ok = 1, last_health_at = ? WHERE id = ?", iso(now, zone), host.id);
+    return;
+  }
+  const current = db.get<HostRow>(
+    "SELECT last_health_ok, last_health_at FROM hostnames WHERE id = ?",
+    host.id,
+  );
+  const at = parseIso(current?.last_health_at);
+  const recentOk = asBool(current?.last_health_ok) && at !== null && now.getTime() - at.getTime() < HEALTH_FRESH_MS;
+  if (recentOk) return;
+  db.run("UPDATE hostnames SET last_health_ok = 0, last_health_at = ? WHERE id = ?", iso(now, zone), host.id);
+}
+
 export function toSnapshot(bundle: Bundle, now: Date): Snapshot {
   const { row, hosts, windows, override } = bundle;
   const active =

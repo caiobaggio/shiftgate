@@ -2,7 +2,7 @@ import type { Deps } from "./deps.ts";
 import { reconcile } from "./domain/reconcile.ts";
 import { tagProblem } from "./cloud/types.ts";
 import { applyDiscover, notify, nudge, probeHost, quiesce } from "./fleet.ts";
-import { loadBundle, patchInstance, recordEvent, releaseLock, renewLock, toSnapshot, tryLock, type Bundle } from "./model.ts";
+import { loadBundle, patchInstance, recordEvent, recordHealth, releaseLock, renewLock, toSnapshot, tryLock, type Bundle } from "./model.ts";
 import type { TickResult } from "./domain/types.ts";
 import { iso, parseIso } from "./util.ts";
 
@@ -64,12 +64,7 @@ export async function tickInstance(deps: Deps, id: string, mode: "full" | "wake"
     let any = false;
     for (const host of bundle.hosts) {
       const ok = await probeHost(deps, host, described?.power ?? null, bundle.row.origin_host);
-      deps.db.run(
-        "UPDATE hostnames SET last_health_ok = ?, last_health_at = ? WHERE id = ?",
-        ok ? 1 : 0,
-        iso(now, zone),
-        host.id,
-      );
+      recordHealth(deps.db, host, ok, now, zone);
       if (ok) any = true;
     }
     if (any && !bundle.row.became_healthy_at) {
